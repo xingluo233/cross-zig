@@ -19,7 +19,7 @@
 ### 1. 添加依赖
 
 ```bash
-zig fetch --save https://github.com/xingluo233/cross-zig/releases/download/v1.0.3/cross-v1.0.3.tar.gz
+zig fetch --save https://github.com/xingluo233/cross-zig/releases/download/v1.1.0/cross-v1.1.0.tar.gz
 ```
 
 ### 2. 配置构建
