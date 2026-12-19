@@ -35,12 +35,6 @@ jobs:
           ndk-version: r30
           local-cache: true
 
-      - name: Setup OpenHarmony SDK
-        id: ohos
-        uses: openharmony-rs/setup-ohos-sdk@v1
-        with:
-          version: '7.0'
-
       - name: Setup Emscripten SDK
         uses: emscripten-core/setup-emsdk@v16
         with:
@@ -61,6 +55,5 @@ jobs:
         run: bash scripts/ci-smoke.sh
         env:
           ANDROID_SYSROOT: ${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/sysroot
-          OHOS_SYSROOT: ${{ steps.ohos.outputs.ohos_sdk_native }}/sysroot
           EMSDK: ${{ env.EMSDK }}
           EMSDK_SYSROOT: ${{ env.EMSDK }}/upstream/emscripten/cache/sysroot

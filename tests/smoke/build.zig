@@ -6,9 +6,7 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
 
     const sdk: cross.Options = .{
-        .ohos = b.option(bool, "ohos", "Use the OpenHarmony NDK (OHOS_NDK_HOME) for a linux-musl target") orelse false,
         .android_sysroot = b.option([]const u8, "android-sysroot", "Android sysroot directory (overrides ANDROID_NDK_HOME)"),
-        .ohos_sysroot = b.option([]const u8, "ohos-sysroot", "OpenHarmony sysroot directory (overrides OHOS_NDK_HOME)"),
         .emsdk_sysroot = b.option([]const u8, "emsdk-sysroot", "Emscripten sysroot directory (overrides EMSDK)"),
     };
 
@@ -41,29 +39,11 @@ pub fn build(b: *std.Build) void {
     const step = if (is_emscripten)
         b.addObject(.{ .name = "smoke", .root_module = root })
     else
-        b.addExecutable(.{
-            .name = "smoke",
-            .root_module = root,
-            .linkage = if (config == .ohos) .dynamic else null,
-        });
+        b.addExecutable(.{ .name = "smoke", .root_module = root });
     step.root_module.addCSourceFile(.{ .file = b.path("src/main.c"), .flags = &.{} });
     config.configureCompile(step);
 
-    if (config == .ohos) {
-        const statx_probe = b.addExecutable(.{
-            .name = "ohos_statx",
-            .linkage = .dynamic,
-            .root_module = b.createModule(.{
-                .root_source_file = b.path("src/ohos_statx.zig"),
-                .target = target,
-                .optimize = optimize,
-                .link_libc = true,
-                .sanitize_c = .off,
-            }),
-        });
-        config.configureCompile(statx_probe);
-        b.installArtifact(statx_probe);
-    } else if (config == .android and target.result.cpu.arch == .x86_64 and optimize == .debug) {
+    if (config == .android and target.result.cpu.arch == .x86_64 and optimize == .debug) {
         const unwind_probe = b.addExecutable(.{
             .name = "android_unwind",
             .linkage = .static,

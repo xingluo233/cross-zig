@@ -59,37 +59,11 @@ check_android_16k_alignment() {
   done
 }
 
-check_ohos_dynamic_libc() {
-  local file="$1" sdk="${OHOS_NDK_HOME:-}" readelf
-  if [[ -n ${OHOS_SYSROOT:-} ]]; then
-    sdk="${OHOS_SYSROOT%/}/.."
-  fi
-  readelf="$sdk/llvm/bin/llvm-readelf"
-  [[ -x $readelf ]] || readelf+=.exe
-  if [[ ! -x $readelf ]]; then
-    echo "OpenHarmony SDK llvm-readelf not found: $readelf" >&2
-    return 1
-  fi
-
-  "$readelf" -W -l -d "$file" | awk -v file="$file" '
-    $1 == "INTERP" { interp = 1 }
-    /\(NEEDED\).*Shared library: \[libc\.so\]/ { libc = 1 }
-    END {
-      if (!interp || !libc) {
-        print file ": expected PT_INTERP and a dynamic dependency on libc.so"
-        exit 1
-      }
-    }
-  '
-}
-
 check_artifacts() {
   local name="$1" prefix="$2"
   case "$name" in
     aarch64-linux-android.*|x86_64-linux-android.*|riscv64-linux-android.*)
       check_android_16k_alignment "$prefix/bin/smoke" "$prefix/lib/libsmoke_shared.so" ;;
-    ohos-*)
-      check_ohos_dynamic_libc "$prefix/bin/smoke" ;;
     wasm32-emscripten)
       emcc "$prefix/obj/smoke.o" -o "$prefix/smoke.js" && test -s "$prefix/smoke.wasm" ;;
     wasm64-emscripten)
@@ -121,8 +95,6 @@ run_target() {
   case "$name" in
     *-linux-android*|cross-working-directory|cache-dir)
       if [[ -n ${ANDROID_SYSROOT:-} ]]; then sdk_args+=("-Dandroid-sysroot=$ANDROID_SYSROOT"); fi ;;
-    ohos-*)
-      if [[ -n ${OHOS_SYSROOT:-} ]]; then sdk_args+=("-Dohos-sysroot=$OHOS_SYSROOT"); fi ;;
     wasm*-emscripten)
       if [[ -n ${EMSDK_SYSROOT:-} ]]; then sdk_args+=("-Demsdk-sysroot=$EMSDK_SYSROOT"); fi ;;
   esac
@@ -145,10 +117,6 @@ for t in \
   riscv64-linux-android.37 \
 ; do
   run_target "$t" "$SMOKE" "-Dtarget=$t"
-done
-
-for t in aarch64-linux-musl arm-linux-musleabihf x86_64-linux-musl; do
-  run_target "ohos-$t" "$SMOKE" "-Dtarget=$t" -Dohos=true
 done
 
 for t in wasm32-emscripten wasm64-emscripten; do

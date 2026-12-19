@@ -79,24 +79,6 @@ fn libcConfWriter(b: *std.Build) *std.Build.Step.Compile {
     });
 }
 
-pub const CrtFileMapping = struct {
-    src: []const u8,
-    dst: []const u8,
-};
-
-pub fn crtShimDir(
-    b: *std.Build,
-    source_dir: []const u8,
-    mappings: []const CrtFileMapping,
-) std.Build.LazyPath {
-    const wf = b.addWriteFiles();
-    wf.step.name = b.fmt("Copy crt shim ({s})", .{std.Io.Dir.path.basename(source_dir)});
-    for (mappings) |mapping| {
-        _ = wf.addCopyFile(b.graph.cwdRelativePath(b.pathJoin(&.{ source_dir, mapping.src })), mapping.dst);
-    }
-    return wf.getDirectory();
-}
-
 pub fn findNewestVersionedSubdir(
     allocator: std.mem.Allocator,
     io: std.Io,

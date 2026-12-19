@@ -1,6 +1,5 @@
 const std = @import("std");
 const android = @import("android.zig");
-const ohos = @import("ohos.zig");
 const emscripten = @import("emscripten.zig");
 const platform = @import("platform.zig");
 
@@ -14,32 +13,27 @@ fn PlatformConfig(comptime Paths: type) type {
 pub const Tag = enum {
     native,
     android,
-    ohos,
     emscripten,
 };
 
-pub fn classify(target: std.Target, ohos_opt: bool) Tag {
+pub fn classify(target: std.Target) Tag {
     if (target.abi.isAndroid()) return .android;
-    if (target.abi.isOpenHarmony() or (target.os.tag == .linux and target.abi.isMusl() and ohos_opt)) return .ohos;
     if (target.os.tag == .emscripten) return .emscripten;
     return .native;
 }
 
 pub const Options = struct {
-    ohos: bool = false,
     android_sysroot: ?[]const u8 = null,
-    ohos_sysroot: ?[]const u8 = null,
     emsdk_sysroot: ?[]const u8 = null,
 };
 
 pub const TargetConfig = union(enum) {
     native,
     android: PlatformConfig(android.Paths),
-    ohos: PlatformConfig(ohos.Paths),
     emscripten: PlatformConfig(emscripten.Paths),
 
     pub fn init(b: *std.Build, target: std.Build.ResolvedTarget, options: Options) !TargetConfig {
-        switch (classify(target.result, options.ohos)) {
+        switch (classify(target.result)) {
             .android => {
                 const paths = try android.resolvePaths(b, target, options.android_sysroot);
                 const libc_file = platform.createLibCConfig(
@@ -51,29 +45,6 @@ pub const TargetConfig = union(enum) {
                     "android-libc.conf",
                 );
                 return .{ .android = .{ .paths = paths, .libc_file = libc_file } };
-            },
-
-            .ohos => {
-                if (!target.result.abi.isOpenHarmony()) {
-                    std.log.warn(
-                        "Options.ohos=true: OHOS_NDK_HOME is used for target {s}-{s}; consider using the .ohos ABI once zig std supports it",
-                        .{ @tagName(target.result.cpu.arch), @tagName(target.result.os.tag) },
-                    );
-                }
-                const paths = try ohos.resolvePaths(b, target, options.ohos_sysroot);
-                const crt_dir: std.Build.LazyPath = paths.crt_shim_dir orelse blk: {
-                    if (paths.builtins_dir) |dir| break :blk b.graph.cwdRelativePath(dir);
-                    break :blk b.graph.cwdRelativePath(paths.lib);
-                };
-                const libc_file = platform.createLibCConfig(
-                    b,
-                    b.graph.cwdRelativePath(paths.include),
-                    b.graph.cwdRelativePath(paths.include_arch),
-                    crt_dir,
-                    b.graph.cwdRelativePath(paths.lib),
-                    "ohos-libc.conf",
-                );
-                return .{ .ohos = .{ .paths = paths, .libc_file = libc_file } };
             },
 
             .emscripten => {
@@ -99,7 +70,7 @@ pub const TargetConfig = union(enum) {
 
     pub fn configureTranslateCOnly(translate_c: *std.Build.Step.TranslateC, options: Options) !void {
         const target = translate_c.target;
-        if (classify(target.result, options.ohos) == .android) {
+        if (classify(target.result) == .android) {
             return android.configureTranslateCOnly(translate_c, options.android_sysroot);
         }
         const config = try init(translate_c.step.owner, target, options);
@@ -112,10 +83,6 @@ pub const TargetConfig = union(enum) {
             .android => |config| {
                 android.configureTranslateC(translate_c, config.paths);
                 platform.applyTranslateCMacros(translate_c, &android.macros(config.paths.api_level));
-            },
-            .ohos => |config| {
-                ohos.configureTranslateC(translate_c, config.paths);
-                platform.applyTranslateCMacros(translate_c, ohos.macros(translate_c.optimize));
             },
             .emscripten => |config| {
                 emscripten.configureTranslateC(translate_c, config.paths);
@@ -130,10 +97,6 @@ pub const TargetConfig = union(enum) {
                 android.configureCompile(compile, config.paths, config.libc_file);
                 platform.applyCompileMacros(compile, &android.macros(config.paths.api_level));
             },
-            .ohos => |config| {
-                ohos.configureCompile(compile, config.paths, config.libc_file);
-                platform.applyCompileMacros(compile, ohos.macros(compile.root_module.optimize orelse .debug));
-            },
             .emscripten => |config| {
                 emscripten.configureCompile(compile, config.paths, config.libc_file);
             },
@@ -147,31 +110,20 @@ fn resolveTarget(str: []const u8) !std.Target {
 }
 
 test "classify: Android targets" {
-    try std.testing.expectEqual(Tag.android, classify(try resolveTarget("aarch64-linux-android"), false));
-    try std.testing.expectEqual(Tag.android, classify(try resolveTarget("arm-linux-androideabi"), false));
-    try std.testing.expectEqual(Tag.android, classify(try resolveTarget("riscv64-linux-android"), true));
-}
-
-test "classify: OpenHarmony" {
-    try std.testing.expectEqual(Tag.ohos, classify(try resolveTarget("aarch64-linux-ohos"), false));
-
-    try std.testing.expectEqual(Tag.ohos, classify(try resolveTarget("aarch64-linux-musl"), true));
-    try std.testing.expectEqual(Tag.native, classify(try resolveTarget("aarch64-linux-musl"), false));
+    try std.testing.expectEqual(Tag.android, classify(try resolveTarget("aarch64-linux-android")));
+    try std.testing.expectEqual(Tag.android, classify(try resolveTarget("arm-linux-androideabi")));
+    try std.testing.expectEqual(Tag.android, classify(try resolveTarget("riscv64-linux-android")));
 }
 
 test "classify: Emscripten" {
-    try std.testing.expectEqual(Tag.emscripten, classify(try resolveTarget("wasm32-emscripten"), false));
-    try std.testing.expectEqual(Tag.emscripten, classify(try resolveTarget("wasm32-emscripten"), true));
-    try std.testing.expectEqual(Tag.emscripten, classify(try resolveTarget("wasm64-emscripten"), false));
+    try std.testing.expectEqual(Tag.emscripten, classify(try resolveTarget("wasm32-emscripten")));
+    try std.testing.expectEqual(Tag.emscripten, classify(try resolveTarget("wasm64-emscripten")));
 }
 
-test "classify: native" {
-    try std.testing.expectEqual(Tag.native, classify(try resolveTarget("x86_64-linux-gnu"), false));
-    try std.testing.expectEqual(Tag.native, classify(try resolveTarget("aarch64-macos"), true));
-    try std.testing.expectEqual(Tag.native, classify(try resolveTarget("x86_64-windows-msvc"), true));
-}
-
-test "classify: the ohos option does not hijack non-musl targets" {
-    try std.testing.expectEqual(Tag.native, classify(try resolveTarget("x86_64-linux-gnu"), true));
-    try std.testing.expectEqual(Tag.emscripten, classify(try resolveTarget("wasm32-emscripten"), true));
+test "classify: targets without SDK adaptation" {
+    try std.testing.expectEqual(Tag.native, classify(try resolveTarget("x86_64-linux-gnu")));
+    try std.testing.expectEqual(Tag.native, classify(try resolveTarget("aarch64-linux-musl")));
+    try std.testing.expectEqual(Tag.native, classify(try resolveTarget("aarch64-linux-ohos")));
+    try std.testing.expectEqual(Tag.native, classify(try resolveTarget("aarch64-macos")));
+    try std.testing.expectEqual(Tag.native, classify(try resolveTarget("x86_64-windows-msvc")));
 }

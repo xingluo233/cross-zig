@@ -1,6 +1,6 @@
 # cross-zig
 
-**把 Android、OpenHarmony 和 Emscripten 的 SDK 接入 `zig build`。**
+**把 Android 和 Emscripten 的 SDK 接入 `zig build`。**
 
 `cross` 是一个 Zig 构建库。它根据编译目标，从已安装的 SDK 中找到头文件、库和启动文件，并为编译、链接和 `translate-c` 配置对应的路径和宏。其他目标沿用 Zig 的默认行为。
 它不是独立命令，也不会下载 SDK。
@@ -12,7 +12,6 @@
 | 平台 | 架构 | SDK 环境变量 |
 | --- | --- | --- |
 | Android | aarch64、arm/thumb、x86_64、x86、riscv64 | `ANDROID_NDK_HOME`：Android NDK 根目录 |
-| OpenHarmony | aarch64、arm/thumb、x86_64 | `OHOS_NDK_HOME`：OpenHarmony SDK 的 `native` 目录 |
 | Emscripten | wasm32、wasm64 | `EMSDK`：Emscripten SDK 根目录 |
 
 ## 快速开始
@@ -36,7 +35,7 @@ int main(void) {
 }
 ```
 
-下面的 `build.zig` 对本机、Android 和 OpenHarmony 安装可执行文件，其中 OpenHarmony 动态链接系统 `libc.so`；对 Emscripten 安装待链接的 `hello.o`。
+下面的 `build.zig` 对本机和 Android 安装可执行文件，对 Emscripten 安装待链接的 `hello.o`。
 
 ```zig
 const std = @import("std");
@@ -44,9 +43,7 @@ const cross = @import("cross");
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
-    const config = cross.TargetConfig.init(b, target, .{
-        .ohos = b.option(bool, "ohos", "Use the OpenHarmony NDK") orelse false,
-    }) catch |err| @panic(@errorName(err));
+    const config = cross.TargetConfig.init(b, target, .{}) catch |err| @panic(@errorName(err));
 
     const wasm = target.result.os.tag == .emscripten;
     const root = b.createModule(.{
@@ -60,11 +57,7 @@ pub fn build(b: *std.Build) void {
     const app = if (wasm)
         b.addObject(.{ .name = "hello", .root_module = root })
     else
-        b.addExecutable(.{
-            .name = "hello",
-            .root_module = root,
-            .linkage = if (config == .ohos) .dynamic else null,
-        });
+        b.addExecutable(.{ .name = "hello", .root_module = root });
     config.configureCompile(app);
 
     if (wasm) {
@@ -85,10 +78,6 @@ zig build
 # Android
 export ANDROID_NDK_HOME='/path/to/android-ndk'
 zig build -Dtarget=aarch64-linux-android.36
-
-# OpenHarmony
-export OHOS_NDK_HOME='/path/to/openharmony-sdk/native'
-zig build -Dtarget=aarch64-linux-musl -Dohos
 ```
 
 可执行文件在 `zig-out/bin/`。Emscripten 的构建和链接见下文。
@@ -116,21 +105,6 @@ const tc = b.addTranslateC(.{
 cross.TargetConfig.configureTranslateCOnly(tc, .{}) catch |err| @panic(@errorName(err));
 ```
 
-### OpenHarmony
-
-使用 `linux-musl` 目标并开启 `-Dohos`。这会让 Zig 使用它识别的 ABI，实际头文件和库仍来自 OpenHarmony SDK。
-Zig 虽能解析 `linux-ohos`，但构建时仍可能报 `unsupported ABI`，因此请使用上面的 `linux-musl` 写法。
-
-**不要静态链接 musl。** 构建 OpenHarmony 可执行文件时，保留 `.link_libc = true` 并像快速开始示例那样设置
-`.linkage = .dynamic`，让产物动态链接设备的 `libc.so`。不要使用 `-static` 或把 `libc.a` 链入最终产物；
-不内嵌 musl 的普通静态库 `.a` 仍可使用。
-
-在 DevEco 的 x86_64 HarmonyOS 7 模拟器上，同一 C 样例用 Zig 和官方 NDK 静态链接后均在运行时触发
-`SIGSEGV`（退出码 139），经 `llvm-strip --strip-all` 剥离符号后仍会崩溃；动态链接版运行正常。
-
-`configureCompile` 会为使用 libc 的 OHOS `linux-musl` 最终链接产物补上 Zig 所需的 `statx` 符号。
-它将请求转发给系统调用；若目标系统不支持该调用，仍会返回系统错误。
-
 ### Emscripten
 
 在已激活 EMSDK 环境的终端运行。`cross` 使用 `emcc` 的缓存 sysroot：如果目标的缓存未生成，先用 `emcc` 编译一次。
@@ -154,7 +128,7 @@ emcc zig-out/obj/hello.o -o hello.js
 | `TargetConfig.configureTranslateCOnly(step, options)` | 只配置转译步骤；Android 不检查链接资源，无需先调用 `init`。 |
 | `config.isNative()` | 判断是否使用 Zig 的默认配置，不走上述 SDK 适配。 |
 
-`cross.Options` 可用 `android_sysroot`、`ohos_sysroot`、`emsdk_sysroot` 覆盖环境变量。
+`cross.Options` 可用 `android_sysroot`、`emsdk_sysroot` 覆盖环境变量。
 这些选项接收 sysroot 的绝对路径，不是 SDK 根目录。构建入口与选项定义见 [target.zig](src/target.zig)。
 
 使用环境变量定位 SDK 时，`cross` 会重新配置构建图，避免切换 SDK 后复用旧路径。显式指定 sysroot 可复用
@@ -170,7 +144,7 @@ cd tests/smoke
 zig build run
 ```
 
-[冒烟项目](tests/smoke/)直接依赖本仓库源码，包含 `translate-c`、静态库和共享库示例（Emscripten 不构建共享库）。[CI 冒烟脚本](scripts/ci-smoke.sh)还会检查 OHOS 的 `libc.so` 动态依赖，并用 `emcc` 链接 Zig 生成的 `wasm32` 和 `wasm64` 对象文件。脚本将产物和日志写入本次创建的`.zig-cache/ci-smoke.*` 目录，不删除已有的构建缓存或输出。
+[冒烟项目](tests/smoke/)直接依赖本仓库源码，包含 `translate-c`、静态库和共享库示例（Emscripten 不构建共享库）。[CI 冒烟脚本](scripts/ci-smoke.sh)会检查 Android ELF 的 16 KiB 对齐，并用 `emcc` 链接 Zig 生成的 `wasm32` 和 `wasm64` 对象文件。脚本将产物和日志写入本次创建的 `.zig-cache/ci-smoke.*` 目录，不删除已有的构建缓存或输出。
 
 ## 许可证
 

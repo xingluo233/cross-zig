@@ -4,7 +4,6 @@ pub const TargetConfig = @import("src/target.zig").TargetConfig;
 pub const Options = @import("src/target.zig").Options;
 
 pub const android = @import("src/android.zig");
-pub const ohos = @import("src/ohos.zig");
 pub const emscripten = @import("src/emscripten.zig");
 pub const platform = @import("src/platform.zig");
 

@@ -4,7 +4,6 @@ const modules = .{
     @import("target.zig"),
     @import("platform.zig"),
     @import("android.zig"),
-    @import("ohos.zig"),
     @import("emscripten.zig"),
 };
 
