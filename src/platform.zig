@@ -266,6 +266,7 @@ pub fn checkDir(io: std.Io, path: []const u8, label: []const u8) Error!void {
 }
 
 pub fn requireEnvDir(b: *std.Build, env_var: []const u8, label: []const u8) Error![]const u8 {
+    b.graph.poisonCache();
     const value = b.graph.environ_map.get(env_var) orelse {
         std.log.err("Environment variable '{s}' is not set (needed to locate {s}).", .{ env_var, label });
         return Error.SysrootNotFound;

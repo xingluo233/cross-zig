@@ -97,6 +97,15 @@ pub const TargetConfig = union(enum) {
         return self == .native;
     }
 
+    pub fn configureTranslateCOnly(translate_c: *std.Build.Step.TranslateC, options: Options) !void {
+        const target = translate_c.target;
+        if (classify(target.result, options.ohos) == .android) {
+            return android.configureTranslateCOnly(translate_c, options.android_sysroot);
+        }
+        const config = try init(translate_c.step.owner, target, options);
+        config.configureTranslateC(translate_c);
+    }
+
     pub fn configureTranslateC(self: TargetConfig, translate_c: *std.Build.Step.TranslateC) void {
         switch (self) {
             .native => {},

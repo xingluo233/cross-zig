@@ -1,5 +1,4 @@
 const std = @import("std");
-const builtin = @import("builtin");
 const platform = @import("platform.zig");
 
 pub const Error = platform.Error || error{
@@ -45,25 +44,31 @@ pub fn macros(api_level: []const u8) [3]platform.Macro {
     };
 }
 
-fn hostOsName(host_os: std.Target.Os.Tag) ?[]const u8 {
+fn hostTag(host_os: std.Target.Os.Tag, host_arch: std.Target.Cpu.Arch) ![]const u8 {
     return switch (host_os) {
-        .windows => "windows",
-        .linux => "linux",
-        .macos => "darwin",
-        else => null,
+        .macos => switch (host_arch) {
+            .x86_64, .aarch64 => "darwin-x86_64",
+            else => error.UnsupportedHostArchitecture,
+        },
+        .linux => switch (host_arch) {
+            .x86_64 => "linux-x86_64",
+            .aarch64 => "linux-arm64",
+            else => error.UnsupportedHostArchitecture,
+        },
+        .windows => if (host_arch == .x86_64) "windows-x86_64" else error.UnsupportedHostArchitecture,
+        else => error.UnsupportedHostOperatingSystem,
     };
 }
 
-fn hostArchName(host_arch: std.Target.Cpu.Arch) ?[]const u8 {
-    return switch (host_arch) {
-        .x86_64 => "x86_64",
-        .aarch64 => "aarch64",
-        else => null,
-    };
-}
+const Headers = struct {
+    sysroot: []const u8,
+    arch: ArchNames,
+    include: []const u8,
+    include_arch: []const u8,
+    api_level: []const u8,
+};
 
-pub fn resolvePaths(b: *std.Build, target: std.Build.ResolvedTarget, sysroot: ?[]const u8) Error!Paths {
-    const api_level = target.result.os.version_range.linux.android;
+fn resolveHeaders(b: *std.Build, target: std.Build.ResolvedTarget, sysroot: ?[]const u8) Error!Headers {
     const cpu_arch = target.result.cpu.arch;
 
     const arch = archNames(cpu_arch) orelse {
@@ -72,15 +77,23 @@ pub fn resolvePaths(b: *std.Build, target: std.Build.ResolvedTarget, sysroot: ?[
     };
 
     const sysroot_path = try resolveSysroot(b, sysroot);
-
     const include = b.pathJoin(&.{ sysroot_path, "usr", "include" });
-    const include_arch = b.pathJoin(&.{ sysroot_path, "usr", "include", arch.triple });
-    const lib_arch = b.pathJoin(&.{ sysroot_path, "usr", "lib", arch.triple });
-    const api_level_str = b.fmt("{d}", .{api_level});
-    const lib_api = b.pathJoin(&.{ lib_arch, api_level_str });
-
+    const include_arch = b.pathJoin(&.{ include, arch.triple });
     try platform.checkDirTracked(b, include, "Android include directory");
     try platform.checkDirTracked(b, include_arch, "Android architecture include directory");
+    return .{
+        .sysroot = sysroot_path,
+        .arch = arch,
+        .include = include,
+        .include_arch = include_arch,
+        .api_level = b.fmt("{d}", .{target.result.os.version_range.linux.android}),
+    };
+}
+
+pub fn resolvePaths(b: *std.Build, target: std.Build.ResolvedTarget, sysroot: ?[]const u8) Error!Paths {
+    const headers = try resolveHeaders(b, target, sysroot);
+    const lib_arch = b.pathJoin(&.{ headers.sysroot, "usr", "lib", headers.arch.triple });
+    const lib_api = b.pathJoin(&.{ lib_arch, headers.api_level });
     try platform.checkDirTracked(b, lib_arch, "Android architecture library");
     platform.trackDir(b, lib_api);
     if (!platform.dirExists(b.graph.io, lib_api)) {
@@ -89,14 +102,21 @@ pub fn resolvePaths(b: *std.Build, target: std.Build.ResolvedTarget, sysroot: ?[
         return Error.SysrootNotFound;
     }
 
-    const layout = try createMergedStaticLibDir(b, arch, api_level, sysroot_path, lib_arch, lib_api);
+    const layout = try createMergedStaticLibDir(
+        b,
+        headers.arch,
+        target.result.os.version_range.linux.android,
+        headers.sysroot,
+        lib_arch,
+        lib_api,
+    );
     return .{
-        .include = include,
-        .include_arch = include_arch,
+        .include = headers.include,
+        .include_arch = headers.include_arch,
         .lib_arch = lib_arch,
         .lib_api = lib_api,
         .static_lib_dir = layout.dir,
-        .api_level = api_level_str,
+        .api_level = headers.api_level,
         .has_atomic = layout.has_atomic,
     };
 }
@@ -232,23 +252,39 @@ fn resolveSysroot(b: *std.Build, explicit: ?[]const u8) Error![]const u8 {
     }
 
     const ndk_home = try platform.requireEnvDir(b, "ANDROID_NDK_HOME", "the Android NDK root");
-    const host_os = hostOsName(builtin.os.tag) orelse {
-        std.log.err("Unsupported host OS: {s}", .{@tagName(builtin.os.tag)});
-        return Error.UnsupportedHostOperatingSystem;
-    };
-    const host_arch = hostArchName(builtin.cpu.arch) orelse {
-        std.log.err("Unsupported host arch: {s}", .{@tagName(builtin.cpu.arch)});
-        return Error.UnsupportedHostArchitecture;
+    const host = b.graph.host.result;
+    const tag = hostTag(host.os.tag, host.cpu.arch) catch |err| {
+        std.log.err("Unsupported Android NDK host: {s}-{s}; specify Options.android_sysroot", .{
+            @tagName(host.cpu.arch), @tagName(host.os.tag),
+        });
+        return err;
     };
 
-    const sysroot = b.pathJoin(&.{
-        ndk_home, "toolchains", "llvm", "prebuilt", b.fmt("{s}-{s}", .{ host_os, host_arch }), "sysroot",
-    });
+    const sysroot = b.pathJoin(&.{ ndk_home, "toolchains", "llvm", "prebuilt", tag, "sysroot" });
     try platform.checkDirTracked(b, sysroot, "Android sysroot");
     return sysroot;
 }
 
 pub fn configureCompile(compile: *std.Build.Step.Compile, paths: Paths, libc_file: std.Build.LazyPath) void {
+    const target = compile.rootModuleTarget();
+    const links_exe = compile.kind == .exe or compile.kind == .@"test";
+
+    // Debug 模式下，使用 libc 的 x86_64 静态可执行文件可能缺少静态 Bionic 回溯所需的
+    // __executable_start；若未显式禁用 LLVM/LLD，则切换到 LLVM 和 LLD。
+    if (links_exe and compile.root_module.optimize == .debug and target.cpu.arch == .x86_64 and compile.linkage != .dynamic and
+        compile.root_module.root_source_file != null and
+        compile.use_llvm != false and compile.use_lld != false and compile.dependsOnSystemLibrary("c"))
+    {
+        compile.use_llvm = true;
+        compile.use_lld = true;
+    }
+
+    if ((links_exe or compile.isDynamicLibrary()) and target.ptrBitWidth() == 64) {
+        const page_size = 16 * 1024;
+        compile.link_z_max_page_size = @max(compile.link_z_max_page_size orelse 0, page_size);
+        compile.link_z_common_page_size = @max(compile.link_z_common_page_size orelse 0, page_size);
+    }
+
     const graph = compile.step.owner.graph;
     platform.configureCompile(compile, .{
         .include = graph.cwdRelativePath(paths.include),
@@ -268,26 +304,36 @@ pub fn configureCompile(compile: *std.Build.Step.Compile, paths: Paths, libc_fil
 }
 
 pub fn configureTranslateC(translate_c: *std.Build.Step.TranslateC, paths: Paths) void {
+    addTranslateCIncludes(translate_c, paths.include, paths.include_arch);
+}
+
+pub fn configureTranslateCOnly(translate_c: *std.Build.Step.TranslateC, sysroot: ?[]const u8) Error!void {
+    const headers = try resolveHeaders(translate_c.step.owner, translate_c.target, sysroot);
+    addTranslateCIncludes(translate_c, headers.include, headers.include_arch);
+    platform.applyTranslateCMacros(translate_c, &macros(headers.api_level));
+}
+
+fn addTranslateCIncludes(translate_c: *std.Build.Step.TranslateC, include: []const u8, include_arch: []const u8) void {
     const graph = translate_c.step.owner.graph;
     platform.configureTranslateC(translate_c, .{
-        .include = graph.cwdRelativePath(paths.include),
-        .include_arch = graph.cwdRelativePath(paths.include_arch),
+        .include = graph.cwdRelativePath(include),
+        .include_arch = graph.cwdRelativePath(include_arch),
     });
 }
 
-test "host OS names" {
-    try std.testing.expectEqualStrings("windows", hostOsName(.windows).?);
-    try std.testing.expectEqualStrings("linux", hostOsName(.linux).?);
-    try std.testing.expectEqualStrings("darwin", hostOsName(.macos).?);
-    try std.testing.expect(hostOsName(.freestanding) == null);
+test "NDK prebuilt host tags" {
+    try std.testing.expectEqualStrings("darwin-x86_64", try hostTag(.macos, .aarch64));
+    try std.testing.expectEqualStrings("darwin-x86_64", try hostTag(.macos, .x86_64));
+    try std.testing.expectEqualStrings("linux-x86_64", try hostTag(.linux, .x86_64));
+    try std.testing.expectEqualStrings("linux-arm64", try hostTag(.linux, .aarch64));
+    try std.testing.expectEqualStrings("windows-x86_64", try hostTag(.windows, .x86_64));
 }
 
-test "host arch names" {
-    try std.testing.expectEqualStrings("x86_64", hostArchName(.x86_64).?);
-    try std.testing.expectEqualStrings("aarch64", hostArchName(.aarch64).?);
-
-    try std.testing.expect(hostArchName(.x86) == null);
-    try std.testing.expect(hostArchName(.wasm32) == null);
+test "NDK host tags reject unsupported OS and CPU pairs" {
+    try std.testing.expectError(error.UnsupportedHostOperatingSystem, hostTag(.freestanding, .x86_64));
+    try std.testing.expectError(error.UnsupportedHostArchitecture, hostTag(.windows, .aarch64));
+    try std.testing.expectError(error.UnsupportedHostArchitecture, hostTag(.linux, .x86));
+    try std.testing.expectError(error.UnsupportedHostArchitecture, hostTag(.macos, .wasm32));
 }
 
 test "arch names" {

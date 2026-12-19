@@ -104,12 +104,21 @@ fn resolveSysroot(b: *std.Build, explicit: ?[]const u8) Error![]const u8 {
 }
 
 pub fn configureCompile(compile: *std.Build.Step.Compile, paths: Paths, libc_file: std.Build.LazyPath) void {
-    const graph = compile.step.owner.graph;
+    const b = compile.step.owner;
+    const graph = b.graph;
     platform.configureCompile(compile, .{
         .include = graph.cwdRelativePath(paths.include),
         .include_arch = graph.cwdRelativePath(paths.include_arch),
         .lib = &.{graph.cwdRelativePath(paths.lib)},
     }, libc_file);
+
+    // Zig 的 Linux-musl I/O 需要 libc 提供 statx 符号。只把它链接到最终 ELF，
+    // 不要把它加入最终 ELF 使用的每个静态归档。
+    const links_elf = compile.kind == .exe or compile.kind == .@"test" or compile.isDynamicLibrary();
+    if (links_elf and compile.rootModuleTarget().abi.isMusl() and compile.dependsOnSystemLibrary("c")) {
+        const source = b.addWriteFiles().add("ohos_compat.c", @embedFile("ohos_compat.c"));
+        compile.root_module.addCSourceFile(.{ .file = source, .flags = &.{} });
+    }
 
     if (paths.builtins_dir) |dir| {
         compile.root_module.addLibraryPath(graph.cwdRelativePath(dir));

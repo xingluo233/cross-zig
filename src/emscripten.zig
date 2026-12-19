@@ -41,7 +41,7 @@ fn sysrootPaths(b: *std.Build, sysroot: []const u8, triple: []const u8) Error!Pa
     platform.trackDir(b, lib);
     if (!platform.dirExists(io, include) or !platform.dirExists(io, lib)) {
         std.log.err(
-            "Emscripten sysroot at {s} is incomplete: expected include/ and lib/{s}/. Run `emcc -v` once to generate the cache sysroot, or point Options.emsdk_sysroot at a complete one.",
+            "Emscripten sysroot at {s} is incomplete: expected include/ and lib/{s}/. Compile and link a program with emcc for this target to populate the cache, or point Options.emsdk_sysroot at a complete sysroot.",
             .{ sysroot, triple },
         );
         return Error.SysrootNotFound;
@@ -53,23 +53,30 @@ fn sysrootPaths(b: *std.Build, sysroot: []const u8, triple: []const u8) Error!Pa
     };
 }
 
-pub fn configureCompile(compile: *std.Build.Step.Compile, paths: Paths, libc_file: std.Build.LazyPath) void {
-    const graph = compile.step.owner.graph;
-    platform.configureCompile(compile, .{
-        .include = graph.cwdRelativePath(paths.include),
-        .lib = &.{graph.cwdRelativePath(paths.lib)},
-    }, libc_file);
+fn unsupportedOutput(kind: std.Build.Step.Compile.Kind, linkage: ?std.builtin.LinkMode) ?[]const u8 {
+    return switch (kind) {
+        .exe => "executables",
+        .@"test" => "test executables",
+        .lib => if (linkage == .dynamic) "shared libraries" else null,
+        .obj, .test_obj => null,
+    };
+}
 
-    switch (compile.kind) {
-        .exe, .@"test" => {
-            std.log.err(
-                "Emscripten executable targets are not supported; build an object (see tests/smoke) and link it with emcc",
-                .{},
-            );
-            @panic("Emscripten executable target");
-        },
-        .lib, .obj, .test_obj => {},
+pub fn configureCompile(compile: *std.Build.Step.Compile, paths: Paths, libc_file: std.Build.LazyPath) void {
+    const b = compile.step.owner;
+    if (unsupportedOutput(compile.kind, compile.linkage)) |output| {
+        const fail = b.addFail(b.fmt(
+            "cross does not support Emscripten {s} (target '{s}'); build an object or static library and link it with emcc",
+            .{ output, compile.name },
+        ));
+        compile.step.dependOn(&fail.step);
+        return;
     }
+
+    platform.configureCompile(compile, .{
+        .include = b.graph.cwdRelativePath(paths.include),
+        .lib = &.{b.graph.cwdRelativePath(paths.lib)},
+    }, libc_file);
 }
 
 pub fn configureTranslateC(translate_c: *std.Build.Step.TranslateC, paths: Paths) void {
@@ -83,4 +90,14 @@ test "Emscripten target triples" {
     try std.testing.expectEqualStrings("wasm32-emscripten", targetTriple(.wasm32).?);
     try std.testing.expectEqualStrings("wasm64-emscripten", targetTriple(.wasm64).?);
     try std.testing.expect(targetTriple(.x86_64) == null);
+}
+
+test "Emscripten only accepts objects and static libraries" {
+    try std.testing.expect(unsupportedOutput(.obj, null) == null);
+    try std.testing.expect(unsupportedOutput(.test_obj, null) == null);
+    try std.testing.expect(unsupportedOutput(.lib, .static) == null);
+    try std.testing.expect(unsupportedOutput(.lib, null) == null);
+    try std.testing.expect(unsupportedOutput(.lib, .dynamic) != null);
+    try std.testing.expect(unsupportedOutput(.exe, null) != null);
+    try std.testing.expect(unsupportedOutput(.@"test", null) != null);
 }

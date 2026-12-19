@@ -19,7 +19,7 @@ jobs:
       - name: Setup Zig
         uses: mlugg/setup-zig@v2
         with:
-          version: 0.17.0
+          version: 0.17.1
 
       - name: Lint
         run: |
@@ -33,6 +33,7 @@ jobs:
         uses: nttld/setup-ndk@v1
         with:
           ndk-version: r30
+          local-cache: true
 
       - name: Setup OpenHarmony SDK
         id: ohos
@@ -43,16 +44,14 @@ jobs:
       - name: Setup Emscripten SDK
         uses: emscripten-core/setup-emsdk@v16
         with:
-          version: 6.0.10
+          version: 7.0.5
 
       - name: Generate Emscripten cache sysroots
         run: |
-          # emcc builds its cache sysroot lazily; pre-generate both flavors so
-          # the zig wasm builds pick up a complete cache. wasm64 requires
-          # -sMEMORY64=1 (emcc has no -m64 handling); STANDALONE_WASM additionally
-          # emits crt1.o into the cache.
+          # 在 Zig 构建前生成两套 sysroot；STANDALONE_WASM 也会为 wasm64
+          # 生成并缓存 crt1.o。
           emcc tests/smoke/src/main.c -o ems32.js
-          emcc -sMEMORY64=1 -sSTANDALONE_WASM tests/smoke/src/main.c -o ems64.wasm
+          emcc -m64 -sSTANDALONE_WASM tests/smoke/src/main.c -o ems64.wasm
           ls "$EMSDK/upstream/emscripten/cache/sysroot/lib/"
 
       - name: Unit tests
@@ -61,6 +60,7 @@ jobs:
       - name: Smoke compile matrix
         run: bash scripts/ci-smoke.sh
         env:
-          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
-          OHOS_NDK_HOME: ${{ steps.ohos.outputs.ohos_sdk_native }}
+          ANDROID_SYSROOT: ${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/sysroot
+          OHOS_SYSROOT: ${{ steps.ohos.outputs.ohos_sdk_native }}/sysroot
           EMSDK: ${{ env.EMSDK }}
+          EMSDK_SYSROOT: ${{ env.EMSDK }}/upstream/emscripten/cache/sysroot
