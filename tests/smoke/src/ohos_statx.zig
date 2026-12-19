@@ -8,5 +8,4 @@ pub fn main(init: std.process.Init) !void {
     defer dir.close(io);
     const by_fd = try dir.stat(io);
     if (by_path.kind != .directory or by_fd.kind != .directory) return error.ExpectedDirectory;
-    std.debug.print("ohos-statx-ok\n", .{});
 }
